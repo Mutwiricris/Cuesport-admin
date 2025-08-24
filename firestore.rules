@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper function to check if user is authenticated admin
+    function isAdmin() {
+      return request.auth != null && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.userType == 'administrator';
+    }
+
+    // Helper function to check if user is community admin
+    function isCommunityAdmin() {
+      return request.auth != null && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.userType == 'community_admin';
+    }
+
+    // Helper function to check if user is admin or community admin
+    function isAdminOrCommunityAdmin() {
+      return isAdmin() || isCommunityAdmin();
+    }
+
+    // Users collection - allow user registration and self-read
+    match /users/{userId} {
+      // Allow users to read their own profile
+      allow read: if request.auth != null && request.auth.uid == userId;
+      // Allow users to create their own profile during registration
+      allow create: if request.auth != null && request.auth.uid == userId;
+      // Allow users to update their own profile
+      allow update: if request.auth != null && request.auth.uid == userId;
+      // Only admins can read/write all users and delete users
+      allow read, write, delete: if isAdmin();
+    }
+
+    // Tournaments collection - enhanced access control
+    match /tournaments/{tournamentId} {
+      // Allow reading for admins and community admins
+      allow read: if isAdminOrCommunityAdmin();
+      
+      // System admins and community admins can create tournaments
+      // Only system admins can delete tournaments
+      allow create: if isAdminOrCommunityAdmin();
+      allow delete: if isAdmin();
+      
+      // Updates allowed by:
+      // - System admins (full access)
+      // - Community admins (only for tournaments they created or are authorized for)
+      // - Tournament creators (can update their own tournaments)
+      allow update: if isAdmin() || 
+                       (isCommunityAdmin() && 
+                        (request.auth.uid == resource.data.createdBy ||
+                         request.auth.uid in resource.data.allowedCommunityIds)) ||
+                       (request.auth.uid == resource.data.createdBy);
+    }
+    
+    // Tournament registrations collection
+    match /tournament_registrations/{registrationId} {
+      allow read: if isAdminOrCommunityAdmin();
+      allow create: if isAdminOrCommunityAdmin();
+      allow update, delete: if isAdmin() || 
+                              (isCommunityAdmin() && request.auth.uid == resource.data.registeredBy);
+    }
+    
+    // Tournament results collection
+    match /tournament_results/{resultId} {
+      allow read: if isAdminOrCommunityAdmin();
+      allow create, update: if isAdmin() || 
+                              (isCommunityAdmin() && request.auth.uid == resource.data.recordedBy);
+      allow delete: if isAdmin();
+    }
+
+    // Players collection - only admins can read/write
+    match /players/{playerId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Products collection - only admins can read/write
+    match /products/{productId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Orders collection - only admins can read/write
+    match /orders/{orderId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Finance/transactions collection - only admins can read/write
+    match /transactions/{transactionId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Matches collection - only admins can read/write
+    match /matches/{matchId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Communities collection - admins can read/write all, community admins can only edit communities they admin
+    match /communities/{communityId} {
+      allow read: if isAdminOrCommunityAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || 
+                       (isCommunityAdmin() && 
+                        request.auth.uid in resource.data.adminIds);
+    }
+
+    // Default deny all other documents
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
